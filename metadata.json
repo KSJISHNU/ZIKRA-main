@@ -1,0 +1,5 @@
+{
+  "name": "ZIKRA",
+  "description": "Intelligent Memory Management workspace for importing conversations, extracting candidate memories, reviewing them, and searching approved memories.",
+  "requestFramePermissions": []
+}
