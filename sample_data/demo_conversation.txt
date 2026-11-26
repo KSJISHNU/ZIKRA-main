@@ -1,0 +1,6 @@
+I am developing a desktop application called ZIKRA.
+I prefer a dark professional interface for desktop software.
+The project uses Python and PySide6 for its desktop interface.
+I decided to use SQLite for local memory storage.
+My goal is to build a system that can organize useful information from conversations.
+I usually review important information before saving it.
