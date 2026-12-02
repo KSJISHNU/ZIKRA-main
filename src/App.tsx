@@ -4,11 +4,34 @@ import { parseConversationFile } from "./lib/engine";
 import {
   loadCloudSettings,
   loadLocalAiSettings,
+  loadUiPreferences,
   saveCloudSettings,
   saveLocalAiSettings,
+  saveUiPreferences,
 } from "./lib/settings";
-import { FolderTree } from "./components/FolderTree";
 import { MemoryGraph } from "./components/MemoryGraph";
+import { OverviewPage } from "./components/OverviewPage";
+import { ImportPage } from "./components/ImportPage";
+import { MemoryLibraryPage } from "./components/MemoryLibraryPage";
+import { PreferencesPage } from "./components/PreferencesPage";
+import { HistoryPage } from "./components/HistoryPage";
+import { SettingsPage } from "./components/SettingsPage";
+import { AboutPage } from "./components/AboutPage";
+import {
+  IconAbout,
+  IconBell,
+  IconConnections,
+  IconHistory,
+  IconImport,
+  IconLibrary,
+  IconMoon,
+  IconOverview,
+  IconPreferences,
+  IconSearch,
+  IconSettings,
+  IconSidebarToggle,
+  ZikraLogo,
+} from "./components/Icons";
 import {
   EditMemoryDialog,
   EditPreferenceDialog,
@@ -20,6 +43,7 @@ import {
   type AlertState,
 } from "./components/Dialogs";
 import type {
+  DashboardTelemetry,
   ExtractionAnalysisResult,
   ExtractionMode,
   FolderRecord,
@@ -36,6 +60,7 @@ import type {
   RelationshipType,
   SmartSearchResponse,
   SourceRecord,
+  UiPreferences,
 } from "./types";
 
 type TabKey =
@@ -48,18 +73,6 @@ type TabKey =
   | "Memory History"
   | "Settings"
   | "About";
-
-const TABS: TabKey[] = [
-  "Overview",
-  "Import",
-  "Memory Library",
-  "Memory Connections",
-  "My Preferences",
-  "Smart Memory Search",
-  "Memory History",
-  "Settings",
-  "About",
-];
 
 const MEMORY_CATEGORIES = [
   "Projects",
@@ -98,6 +111,16 @@ const PAGE_LIMIT = 25;
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("Overview");
+  const [uiPrefs, setUiPrefs] = useState<UiPreferences>(() => loadUiPreferences());
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [showNotifPopover, setShowNotifPopover] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState("");
+  const [telemetryDays, setTelemetryDays] = useState<7 | 30>(7);
+  const [telemetry, setTelemetry] = useState<DashboardTelemetry>({
+    series: [],
+    recentActivity: [],
+    recentMemories: [],
+  });
   const [hasCloudKey, setHasCloudKey] = useState(false);
   const [statusBadge, setStatusBadge] = useState("● CLOUD AI READY");
   const [isBusy, setIsBusy] = useState(false);
@@ -206,18 +229,32 @@ export default function App() {
   const [newProjectDesc, setNewProjectDesc] = useState("");
   const [editingProject, setEditingProject] = useState<ProjectRecord | null>(null);
 
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", uiPrefs.themeVariant);
+  }, [uiPrefs.themeVariant]);
+
+  const updateUiPrefs = useCallback((patch: Partial<UiPreferences>) => {
+    setUiPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveUiPreferences(next);
+      return next;
+    });
+  }, []);
+
   const loadCoreMetadata = useCallback(async () => {
-    const [ov, fl, pr, refList] = await Promise.all([
+    const [ov, tel, fl, pr, refList] = await Promise.all([
       api.getOverview(),
+      api.getOverviewTelemetry(telemetryDays),
       api.listFolders(),
       api.listProjects(),
       api.queryMemories({ limit: 200 }),
     ]);
     setOverview(ov);
+    setTelemetry(tel);
     setFolders(fl.folders);
     setProjects(pr.projects);
     setAllMemoriesRef(refList.memories);
-  }, []);
+  }, [telemetryDays]);
 
   const loadMemories = useCallback(async () => {
     const data = await api.queryMemories({
@@ -1085,6 +1122,27 @@ export default function App() {
     });
   };
 
+  const handleRestoreVersion = async (memoryId: number, versionId: number) => {
+    setIsBusy(true);
+    try {
+      await api.restoreMemoryVersion(memoryId, versionId);
+      await Promise.all([loadCoreMetadata(), loadMemories(), loadHistory()]);
+      setAlert({
+        title: "Version Restored",
+        message: `Memory #${memoryId} has been restored to the selected version.`,
+        variant: "info",
+      });
+    } catch (err) {
+      setAlert({
+        title: "Restore Failed",
+        message: err instanceof Error ? err.message : String(err),
+        variant: "error",
+      });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   // Selected Graph Node Inspector
   const selectedGraphNode = useMemo(
     () => graphData.nodes.find((n) => n.id === selectedGraphNodeId) ?? null,
@@ -1098,580 +1156,296 @@ export default function App() {
     );
   }, [graphData.edges, selectedGraphNode]);
 
-  return (
-    <div className="app-shell">
-      <header className="top-bar">
-        <div>
-          <h1 className="brand-title">ZIKRA</h1>
-          <p className="brand-subtitle">ORGANIZED & RELATIONAL MEMORY MANAGEMENT</p>
-        </div>
-        <div className="status-badge">{statusBadge}</div>
-      </header>
+  const navItems: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
+    { key: "Overview", label: "Overview", icon: <IconOverview /> },
+    { key: "Import", label: "Import", icon: <IconImport /> },
+    { key: "Memory Library", label: "Memory Library", icon: <IconLibrary /> },
+    { key: "Memory Connections", label: "Connections", icon: <IconConnections /> },
+    { key: "My Preferences", label: "Preferences", icon: <IconPreferences /> },
+    { key: "Smart Memory Search", label: "Search Memory", icon: <IconSearch /> },
+    { key: "Memory History", label: "History", icon: <IconHistory /> },
+    { key: "Settings", label: "Settings", icon: <IconSettings /> },
+    { key: "About", label: "About", icon: <IconAbout /> },
+  ];
 
-      <main className="tabs-container">
-        <nav className="tab-bar" role="tablist">
-          {TABS.map((tab) => (
+  const isOnline = hasCloudKey || statusBadge.includes("READY") || statusBadge.includes("ONLINE");
+  const avatarInitial = (uiPrefs.displayName || "J").trim().charAt(0).toUpperCase() || "J";
+
+  return (
+    <div className="app-layout">
+      {/* Left Neon Sidebar */}
+      <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
+        <div className="sidebar-brand">
+          <ZikraLogo size={32} />
+          {!sidebarCollapsed && <span className="sidebar-brand-text">ZIKRA</span>}
+        </div>
+
+        <nav className="sidebar-nav" role="tablist" aria-label="Primary Navigation">
+          {navItems.map((item) => (
             <button
-              key={tab}
+              key={item.key}
               type="button"
               role="tab"
-              aria-selected={activeTab === tab}
-              className={`tab-button ${activeTab === tab ? "active" : ""}`}
-              onClick={() => setActiveTab(tab)}
+              aria-selected={activeTab === item.key}
+              title={item.label}
+              className={`nav-item ${activeTab === item.key ? "active" : ""}`}
+              onClick={() => setActiveTab(item.key)}
             >
-              {tab}
+              {item.icon}
+              {!sidebarCollapsed && <span>{item.label}</span>}
             </button>
           ))}
         </nav>
 
-        <section className="tab-pane">
-          {/* 1. OVERVIEW */}
-          {activeTab === "Overview" && (
-            <div className="page-section">
-              <div className="row-between">
-                <div>
-                  <h2 className="section-heading">Memory overview</h2>
-                  <p className="muted">
-                    Cloud-AI-first organized, relational, and preference-aware personal
-                    memory system backed by persistent SQLite storage.
-                  </p>
-                </div>
-                <div className="row">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => setActiveTab("Import")}
-                  >
-                    Import Conversation
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => {
-                      setLibStatus("Pending");
-                      setLibOffset(0);
-                      setActiveTab("Memory Library");
-                    }}
-                  >
-                    Review Pending ({overview.pending})
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => setActiveTab("Memory Connections")}
-                  >
-                    View Connections
-                  </button>
-                </div>
-              </div>
-
-              <div className="stats-grid">
-                <div className="stat-card">
-                  <span className="stat-value">{overview.total}</span>
-                  <span className="muted">Total memories</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-value">{overview.approved}</span>
-                  <span className="muted">Approved memories</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-value">{overview.pending}</span>
-                  <span className="muted">Awaiting review</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-value">{overview.projects}</span>
-                  <span className="muted">Projects tracked</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-value">{overview.folders}</span>
-                  <span className="muted">Folders & subfolders</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-value">{overview.relationships}</span>
-                  <span className="muted">Memory relationships</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-value">{overview.preferences}</span>
-                  <span className="muted">Discovered preferences</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-value">{overview.confirmed_preferences}</span>
-                  <span className="muted">Confirmed preferences</span>
-                </div>
-              </div>
-
-              <div className="divider-space" />
-              <p style={{ margin: 0, fontWeight: 600 }}>Intelligent Extraction & Organization Pipeline</p>
-              <p className="step-card">
-                01  Import a conversation via TXT/JSON export or supported public share URL.
-              </p>
-              <p className="step-card">
-                02  Cloud AI (Gemini) classifies subjects, assigns or suggests folders, detects duplicates & conflicts, links related memories, and surfaces recurring user preferences.
-              </p>
-              <p className="step-card">
-                03  Review candidates, confirm preferences, and store permanently in SQLite with full version history.
-              </p>
-              <p className="step-card">
-                04  Explore connected knowledge in Memory Connections and query naturally via Smart Memory Search.
-              </p>
-
-              <div className="spacer-top">
-                <p className="muted">
-                  Privacy & Storage: All memories, folders, relationships, preferences, and
-                  versions are persisted in your local SQLite database (data/zikra.db). API
-                  keys stay strictly in server session memory.
-                </p>
-              </div>
-            </div>
+        <div className="sidebar-status-card" title={statusBadge}>
+          <div className="status-dot-wrap">
+            <span className={`status-dot ${isOnline ? "" : "offline"}`} />
+            {!sidebarCollapsed && (
+              <span style={{ color: isOnline ? "var(--green)" : "var(--amber)" }}>
+                {isOnline ? "Online" : "Local"}
+              </span>
+            )}
+          </div>
+          {!sidebarCollapsed && (
+            <span className="muted" style={{ fontSize: 11 }}>AI</span>
           )}
+        </div>
+      </aside>
 
-          {/* 2. IMPORT */}
-          {activeTab === "Import" && (
-            <div className="page-section">
-              <h2 className="heading">Import a conversation</h2>
-              <p style={{ margin: 0 }}>
-                Import a TXT/JSON export or extract from a public shared conversation URL
-                through the intelligent classification, folder, relationship, and preference pipeline.
-              </p>
+      {/* Main Content Area */}
+      <div className="main-area">
+        <header className="topbar">
+          <form
+            className="topbar-search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (globalSearch.trim()) {
+                setSearchQuery(globalSearch.trim());
+                setActiveTab("Smart Memory Search");
+                void handleRunSmartSearch();
+              }
+            }}
+          >
+            <IconSearch size={16} className="topbar-search-icon" />
+            <input
+              type="text"
+              className="topbar-search-input"
+              placeholder="Search memories, projects..."
+              value={globalSearch}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+            />
+          </form>
 
-              <div className="field-group">
-                <label className="field-label" htmlFor="shared-link-input">
-                  Shared conversation link
-                </label>
-                <input
-                  id="shared-link-input"
-                  className="input"
-                  type="url"
-                  placeholder="Paste a public ChatGPT / Claude / Gemini share URL"
-                  value={sharedUrl}
-                  onChange={(e) => setSharedUrl(e.target.value)}
-                />
-              </div>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              title="Notifications"
+              onClick={() => setShowNotifPopover((v) => !v)}
+            >
+              <IconBell size={17} />
+              {overview.pending > 0 && <span className="notif-badge-dot" />}
+            </button>
 
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={isBusy}
-                  onClick={handleImportSharedLink}
-                >
-                  {isBusy ? "Analyzing..." : "Import shared link using selected AI"}
-                </button>
-              </div>
+            <button
+              type="button"
+              className="icon-btn"
+              title={`Switch to ${uiPrefs.themeVariant === "obsidian" ? "Midnight Slate" : "Neon Obsidian"}`}
+              onClick={() =>
+                updateUiPrefs({
+                  themeVariant: uiPrefs.themeVariant === "obsidian" ? "midnight" : "obsidian",
+                })
+              }
+            >
+              <IconMoon size={17} />
+            </button>
 
-              <p style={{ margin: "6px 0 0" }}>OR IMPORT A CONVERSATION FILE</p>
-              <p className="muted">{filePathLabel}</p>
+            <button
+              type="button"
+              className="avatar-btn"
+              title={`${uiPrefs.displayName} — Open Appearance Settings`}
+              onClick={() => setActiveTab("Settings")}
+            >
+              {avatarInitial}
+            </button>
 
-              <div className="row">
-                <label className="field-label" htmlFor="extraction-mode-select">
-                  Extraction method
-                </label>
-                <select
-                  id="extraction-mode-select"
-                  className="select flex-1"
-                  value={extractionMode}
-                  onChange={(e) => setExtractionMode(e.target.value as ExtractionMode)}
-                >
-                  <option value="Cloud AI (custom endpoint)">
-                    Cloud AI (custom endpoint — Recommended)
-                  </option>
-                  <option value="Local AI with Ollama">Local AI with Ollama</option>
-                  <option value="Local rule-based fallback">Local rule-based fallback</option>
-                </select>
-              </div>
+            <button
+              type="button"
+              className="icon-btn"
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              onClick={() => setSidebarCollapsed((v) => !v)}
+            >
+              <IconSidebarToggle size={17} />
+            </button>
 
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={consentChecked}
-                  onChange={(e) => setConsentChecked(e.target.checked)}
-                />
-                <span>
-                  I understand the selected AI service will process this conversation. Cloud
-                  mode transmits text to the configured provider after confirmation.
-                </span>
-              </label>
-
-              <div className="row">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".txt,.json"
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0] ?? null;
-                    void handleFileChosen(file);
-                    e.target.value = "";
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={isBusy}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  {isBusy ? "Analyzing..." : "Choose TXT / JSON file"}
-                </button>
-              </div>
-
-              <p className="note-box muted">
-                Pipeline stages: Conversation Import → AI Extraction & Classification → Folder
-                Assignment → Duplicate & Conflict Detection → Relationship & Preference
-                Discovery → Review → SQLite Storage.
-              </p>
-            </div>
-          )}
-
-          {/* 3. MEMORY LIBRARY */}
-          {activeTab === "Memory Library" && (
-            <div className="page-section">
-              <div className="row-between">
-                <h2 className="heading">Memory library</h2>
-                <div className="row">
+            {showNotifPopover && (
+              <div className="notif-popover">
+                <div className="row-between">
+                  <strong>Notifications</strong>
                   <button
                     type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => setShowAddMemory((v) => !v)}
+                    className="btn btn-sm"
+                    onClick={() => setShowNotifPopover(false)}
                   >
-                    {showAddMemory ? "Close Add Form" : "+ Add Memory"}
+                    ✕
                   </button>
                 </div>
-              </div>
-
-              {showAddMemory && (
-                <div className="note-box page-section" style={{ gap: 8 }}>
-                  <strong>Add memory directly</strong>
-                  <textarea
-                    className="textarea"
-                    style={{ minHeight: 68 }}
-                    placeholder="Enter memory statement..."
-                    value={newMemContent}
-                    onChange={(e) => setNewMemContent(e.target.value)}
-                  />
-                  <div className="grid-2">
-                    <select
-                      className="select"
-                      value={newMemCategory}
-                      onChange={(e) => setNewMemCategory(e.target.value)}
-                    >
-                      {MEMORY_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      className="select"
-                      value={newMemType}
-                      onChange={(e) => setNewMemType(e.target.value)}
-                    >
-                      {["fact", "decision", "architecture", "project", "preference", "context", "knowledge"].map(
-                        (t) => (
-                          <option key={t} value={t}>
-                            Type: {t}
-                          </option>
-                        )
-                      )}
-                    </select>
-                    <select
-                      className="select"
-                      value={newMemProjectId}
-                      onChange={(e) => setNewMemProjectId(e.target.value)}
-                    >
-                      <option value="">Project: None</option>
-                      {projects.map((p) => (
-                        <option key={p.id} value={String(p.id)}>
-                          Project: {p.name}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      className="select"
-                      value={newMemFolderId}
-                      onChange={(e) => setNewMemFolderId(e.target.value)}
-                    >
-                      <option value="">Folder: Auto / Unfiled</option>
-                      {folders.map((f) => (
-                        <option key={f.id} value={String(f.id)}>
-                          {f.path || f.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="row-between">
-                    <input
-                      className="input flex-1"
-                      placeholder="Tags (comma-separated, e.g. sqlite, api)"
-                      value={newMemTags}
-                      onChange={(e) => setNewMemTags(e.target.value)}
-                    />
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={newMemApprove}
-                        onChange={(e) => setNewMemApprove(e.target.checked)}
-                      />
-                      <span>Approved</span>
-                    </label>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={handleCreateManualMemory}
-                    >
-                      Save Memory
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="library-split">
-                <FolderTree
-                  folders={folders}
-                  selectedFolderId={libFolderId}
-                  onSelectFolder={(fid) => {
-                    setLibFolderId(fid);
+                <div
+                  className="list-item"
+                  onClick={() => {
+                    setLibStatus("Pending");
                     setLibOffset(0);
+                    setActiveTab("Memory Library");
+                    setShowNotifPopover(false);
                   }}
-                  onCreateFolder={(parentId) =>
-                    setFolderEditorState({ mode: "create", parentId })
-                  }
-                  onRenameFolder={(folder) =>
-                    setFolderEditorState({ mode: "edit", folder })
-                  }
-                  onDeleteFolder={handleDeleteFolder}
-                />
-
-                <div className="library-main">
-                  <div className="row">
-                    <input
-                      className="input flex-1"
-                      placeholder="Filter memories by keyword, tag, or phrase..."
-                      value={libQuery}
-                      onChange={(e) => {
-                        setLibQuery(e.target.value);
-                        setLibOffset(0);
-                      }}
-                    />
-                    <select
-                      aria-label="Filter by status"
-                      className="select"
-                      style={{ width: 120 }}
-                      value={libStatus}
-                      onChange={(e) => {
-                        setLibStatus(e.target.value as "All" | MemoryStatus);
-                        setLibOffset(0);
-                      }}
-                    >
-                      <option value="All">All Status</option>
-                      <option value="Pending">Pending</option>
-                      <option value="Approved">Approved</option>
-                    </select>
-                    <select
-                      aria-label="Filter by project"
-                      className="select"
-                      style={{ width: 145 }}
-                      value={libProjectId ? String(libProjectId) : ""}
-                      onChange={(e) => {
-                        setLibProjectId(e.target.value ? Number(e.target.value) : null);
-                        setLibOffset(0);
-                      }}
-                    >
-                      <option value="">All Projects</option>
-                      {projects.map((p) => (
-                        <option key={p.id} value={String(p.id)}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label="Filter by category"
-                      className="select"
-                      style={{ width: 155 }}
-                      value={libCategory}
-                      onChange={(e) => {
-                        setLibCategory(e.target.value);
-                        setLibOffset(0);
-                      }}
-                    >
-                      <option value="All">All Categories</option>
-                      {MEMORY_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={libIncludeOutdated}
-                        onChange={(e) => {
-                          setLibIncludeOutdated(e.target.checked);
-                          setLibOffset(0);
-                        }}
-                      />
-                      <span>Outdated</span>
-                    </label>
+                >
+                  <div style={{ fontWeight: 600 }}>Pending Memories: {overview.pending}</div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    Click to review awaiting memories
                   </div>
-
-                  <div className="table-wrap">
-                    <table className="memory-table">
-                      <thead>
-                        <tr>
-                          <th style={{ width: 52 }}>ID</th>
-                          <th>Memory & Organization</th>
-                          <th style={{ width: 145 }}>Category / Type</th>
-                          <th style={{ width: 92 }}>Status</th>
-                          <th style={{ width: 225 }}>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {memories.length === 0 ? (
-                          <tr>
-                            <td
-                              colSpan={5}
-                              className="muted"
-                              style={{ textAlign: "center", padding: 28 }}
-                            >
-                              No memories match this folder or filter.
-                            </td>
-                          </tr>
-                        ) : (
-                          memories.map((item) => (
-                            <tr
-                              key={item.id}
-                              onClick={() => void openMemoryDetail(item.id)}
-                            >
-                              <td>#{item.id}</td>
-                              <td>
-                                <div style={{ marginBottom: 4 }}>{item.content}</div>
-                                <div className="row" style={{ gap: 5 }}>
-                                  {item.project_name && (
-                                    <span className="pill accent-pill">{item.project_name}</span>
-                                  )}
-                                  {(item.folders || []).map((f) => (
-                                    <span key={f.id} className="pill folder-pill">
-                                      📁 {f.path}
-                                    </span>
-                                  ))}
-                                  {Boolean(item.is_outdated) && (
-                                    <span className="pill danger-pill">Outdated</span>
-                                  )}
-                                </div>
-                              </td>
-                              <td>
-                                <div>{item.category}</div>
-                                <div className="muted" style={{ fontSize: 11.5 }}>
-                                  {item.memory_type}
-                                </div>
-                              </td>
-                              <td>
-                                <span
-                                  className={`pill ${
-                                    item.status === "Approved" ? "green-pill" : "warn-pill"
-                                  }`}
-                                >
-                                  {item.status}
-                                </span>
-                              </td>
-                              <td onClick={(e) => e.stopPropagation()}>
-                                <div className="row" style={{ gap: 5 }}>
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() => void openMemoryDetail(item.id)}
-                                  >
-                                    Details
-                                  </button>
-                                  {item.status === "Pending" && (
-                                    <button
-                                      type="button"
-                                      className="btn btn-primary btn-sm"
-                                      onClick={() => void handleApproveMemory(item.id)}
-                                    >
-                                      Approve
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() => setEditingMemory(item)}
-                                  >
-                                    Edit
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() => setFolderPickerMemory(item)}
-                                  >
-                                    Folders
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm danger-btn"
-                                    onClick={() => handleDeleteMemory(item.id)}
-                                  >
-                                    Del
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
+                </div>
+                <div
+                  className="list-item"
+                  onClick={() => {
+                    setActiveTab("My Preferences");
+                    setShowNotifPopover(false);
+                  }}
+                >
+                  <div style={{ fontWeight: 600 }}>
+                    Preferences: {overview.preferences} ({overview.confirmed_preferences} confirmed)
                   </div>
-
-                  <div className="row-between">
-                    <span className="muted" style={{ fontSize: 12.5 }}>
-                      {memoriesTotal === 0
-                        ? "0 memories"
-                        : `Showing ${libOffset + 1}–${Math.min(
-                            libOffset + PAGE_LIMIT,
-                            memoriesTotal
-                          )} of ${memoriesTotal}`}
-                    </span>
-                    <div className="row">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={libOffset === 0}
-                        onClick={() => setLibOffset((o) => Math.max(0, o - PAGE_LIMIT))}
-                      >
-                        Previous
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={libOffset + PAGE_LIMIT >= memoriesTotal}
-                        onClick={() => setLibOffset((o) => o + PAGE_LIMIT)}
-                      >
-                        Next
-                      </button>
-                    </div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    View discovered preferences & conflicts
                   </div>
                 </div>
               </div>
-            </div>
+            )}
+          </div>
+        </header>
+
+        <main className="content-area">
+          {activeTab === "Overview" && (
+            <OverviewPage
+              displayName={uiPrefs.displayName}
+              overview={overview}
+              telemetry={telemetry}
+              telemetryDays={telemetryDays}
+              onChangeTelemetryDays={(d) => setTelemetryDays(d)}
+              projects={projects}
+              onNavigate={(tab, opts) => {
+                if (opts?.status) {
+                  setLibStatus(opts.status);
+                  setLibOffset(0);
+                }
+                if (opts?.projectId !== undefined) {
+                  setLibProjectId(opts.projectId);
+                  setLibOffset(0);
+                }
+                if (opts?.openAdd) {
+                  setShowAddMemory(true);
+                }
+                setActiveTab(tab);
+              }}
+              onOpenMemory={(id) => void openMemoryDetail(id)}
+            />
           )}
 
-          {/* 4. MEMORY CONNECTIONS */}
+          {activeTab === "Import" && (
+            <ImportPage
+              sharedUrl={sharedUrl}
+              onChangeSharedUrl={setSharedUrl}
+              extractionMode={extractionMode}
+              onChangeExtractionMode={setExtractionMode}
+              consentChecked={consentChecked}
+              onChangeConsentChecked={setConsentChecked}
+              filePathLabel={filePathLabel}
+              isBusy={isBusy}
+              fileInputRef={fileInputRef}
+              onImportSharedLink={() => void handleImportSharedLink()}
+              onFileChosen={(f) => void handleFileChosen(f)}
+            />
+          )}
+
+          {activeTab === "Memory Library" && (
+            <MemoryLibraryPage
+              folders={folders}
+              projects={projects}
+              memories={memories}
+              memoriesTotal={memoriesTotal}
+              libStatus={libStatus}
+              libFolderId={libFolderId}
+              libProjectId={libProjectId}
+              libCategory={libCategory}
+              libIncludeOutdated={libIncludeOutdated}
+              libQuery={libQuery}
+              libOffset={libOffset}
+              pageLimit={PAGE_LIMIT}
+              categories={MEMORY_CATEGORIES}
+              showAddMemory={showAddMemory}
+              newMemContent={newMemContent}
+              newMemCategory={newMemCategory}
+              newMemType={newMemType}
+              newMemProjectId={newMemProjectId}
+              newMemFolderId={newMemFolderId}
+              newMemTags={newMemTags}
+              newMemApprove={newMemApprove}
+              onToggleAddMemory={() => setShowAddMemory((v) => !v)}
+              onChangeNewMem={(patch) => {
+                if (patch.content !== undefined) setNewMemContent(patch.content);
+                if (patch.category !== undefined) setNewMemCategory(patch.category);
+                if (patch.type !== undefined) setNewMemType(patch.type);
+                if (patch.projectId !== undefined) setNewMemProjectId(patch.projectId);
+                if (patch.folderId !== undefined) setNewMemFolderId(patch.folderId);
+                if (patch.tags !== undefined) setNewMemTags(patch.tags);
+                if (patch.approve !== undefined) setNewMemApprove(patch.approve);
+              }}
+              onCreateManualMemory={() => void handleCreateManualMemory()}
+              onSelectFolder={(fid) => {
+                setLibFolderId(fid);
+                setLibOffset(0);
+              }}
+              onCreateFolder={(parentId) => setFolderEditorState({ mode: "create", parentId })}
+              onRenameFolder={(folder) => setFolderEditorState({ mode: "edit", folder })}
+              onDeleteFolder={handleDeleteFolder}
+              onChangeFilter={(patch) => {
+                if (patch.status !== undefined) setLibStatus(patch.status);
+                if (patch.projectId !== undefined) setLibProjectId(patch.projectId);
+                if (patch.category !== undefined) setLibCategory(patch.category);
+                if (patch.includeOutdated !== undefined) setLibIncludeOutdated(patch.includeOutdated);
+                if (patch.query !== undefined) setLibQuery(patch.query);
+                if (patch.offset !== undefined) setLibOffset(patch.offset);
+              }}
+              onOpenMemoryDetail={(id) => void openMemoryDetail(id)}
+              onEditMemory={(mem) => setEditingMemory(mem)}
+              onAssignFolders={(mem) => setFolderPickerMemory(mem)}
+              onApproveMemory={(id) => void handleApproveMemory(id)}
+              onDeleteMemory={handleDeleteMemory}
+              onViewInGraph={(memId) => {
+                setSelectedGraphNodeId(memId);
+                setActiveTab("Memory Connections");
+              }}
+            />
+          )}
+
           {activeTab === "Memory Connections" && (
-            <div className="page-section">
-              <div className="row-between">
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div className="page-header">
                 <div>
-                  <h2 className="heading">Memory connections</h2>
+                  <h1 className="page-title">Memory Connections - Knowledge Graph</h1>
                   <p className="muted">
-                    Interactive relationship graph showing {graphData.nodes.length} node(s) and{" "}
-                    {graphData.edges.length} edge(s) (out of {graphData.total_memories_in_db} total
-                    memories). Drag nodes, scroll to zoom, drag background to pan, or click a node.
+                    {graphData.nodes.length} node(s) and {graphData.edges.length} edge(s) out of{" "}
+                    {graphData.total_memories_in_db} total memories.
                   </p>
                 </div>
+                <button type="button" className="btn btn-sm" onClick={() => void loadGraph()}>
+                  ↻ Refresh
+                </button>
               </div>
 
-              <div className="row">
+              <div className="glass-card row" style={{ padding: 12 }}>
                 <input
                   className="input flex-1"
-                  placeholder="Filter graph nodes by keyword or topic..."
+                  placeholder="Search in graph..."
                   value={graphQuery}
                   onChange={(e) => setGraphQuery(e.target.value)}
                 />
@@ -1686,9 +1460,7 @@ export default function App() {
                 >
                   <option value="">All Projects</option>
                   {projects.map((p) => (
-                    <option key={p.id} value={String(p.id)}>
-                      {p.name}
-                    </option>
+                    <option key={p.id} value={String(p.id)}>{p.name}</option>
                   ))}
                 </select>
                 <select
@@ -1700,17 +1472,15 @@ export default function App() {
                     setGraphRelType(e.target.value as RelationshipType | "All")
                   }
                 >
-                  <option value="All">All Relationships</option>
+                  <option value="All">All Types</option>
                   {RELATIONSHIP_TYPES.map((rt) => (
-                    <option key={rt} value={rt}>
-                      {rt}
-                    </option>
+                    <option key={rt} value={rt}>{rt}</option>
                   ))}
                 </select>
                 <select
                   aria-label="Max nodes"
                   className="select"
-                  style={{ width: 120 }}
+                  style={{ width: 115 }}
                   value={String(graphLimit)}
                   onChange={(e) => setGraphLimit(Number(e.target.value))}
                 >
@@ -1719,334 +1489,169 @@ export default function App() {
                   <option value="80">80 nodes</option>
                   <option value="120">120 nodes</option>
                 </select>
-                <button type="button" className="btn btn-sm" onClick={() => void loadGraph()}>
-                  Refresh
-                </button>
               </div>
 
-              <MemoryGraph
-                nodes={graphData.nodes}
-                edges={graphData.edges}
-                selectedNodeId={selectedGraphNodeId}
-                onSelectNode={(id) => setSelectedGraphNodeId(id)}
-              />
+              <div className="graph-layout">
+                <MemoryGraph
+                  nodes={graphData.nodes}
+                  edges={graphData.edges}
+                  selectedNodeId={selectedGraphNodeId}
+                  onSelectNode={(id) => setSelectedGraphNodeId(id)}
+                />
 
-              {selectedGraphNode && (
-                <div className="note-box page-section" style={{ gap: 8 }}>
-                  <div className="row-between">
-                    <div className="row" style={{ gap: 6 }}>
-                      <strong>Memory #{selectedGraphNode.id}</strong>
-                      <span className="pill">{selectedGraphNode.category}</span>
-                      <span className="pill muted-pill">{selectedGraphNode.memory_type}</span>
-                      {selectedGraphNode.project_name && (
-                        <span className="pill accent-pill">
-                          {selectedGraphNode.project_name}
-                        </span>
-                      )}
-                      {selectedGraphNode.folder_path && (
-                        <span className="pill folder-pill">
-                          📁 {selectedGraphNode.folder_path}
-                        </span>
-                      )}
-                      {Boolean(selectedGraphNode.is_outdated) && (
-                        <span className="pill danger-pill">Outdated</span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void openMemoryDetail(selectedGraphNode.id)}
-                    >
-                      Open Full Details
-                    </button>
-                  </div>
-                  <div>{selectedGraphNode.content}</div>
-                  {selectedGraphEdges.length > 0 && (
-                    <div className="row" style={{ gap: 6 }}>
-                      <span className="muted" style={{ fontSize: 12 }}>
-                        Navigate connected:
-                      </span>
-                      {selectedGraphEdges.map((e) => {
-                        const isOut = e.source === selectedGraphNode.id;
-                        const otherId = isOut ? e.target : e.source;
-                        const otherNode = graphData.nodes.find((n) => n.id === otherId);
-                        return (
-                          <button
-                            key={e.id}
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => setSelectedGraphNodeId(otherId)}
-                          >
-                            {isOut ? `${e.relationship_type} →` : `← ${e.relationship_type}`} #
-                            {otherId}
-                            {otherNode ? ` (${otherNode.label.slice(0, 22)})` : ""}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 5. MY PREFERENCES */}
-          {activeTab === "My Preferences" && (
-            <div className="page-section">
-              <div className="row-between">
-                <div>
-                  <h2 className="heading">My preferences</h2>
-                  <p className="muted">
-                    User preferences discovered across imported conversations. Single
-                    mentions start as Suggested; repeated evidence increases confidence.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => setPrefDialogState({ preference: null, isNew: true })}
-                >
-                  + Add Preference
-                </button>
-              </div>
-
-              <div className="row">
-                <select
-                  aria-label="Filter preferences by category"
-                  className="select"
-                  style={{ width: 240 }}
-                  value={prefCategoryFilter}
-                  onChange={(e) => setPrefCategoryFilter(e.target.value)}
-                >
-                  <option value="All">All Preference Categories</option>
-                  {PREFERENCE_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Filter preferences by confirmation status"
-                  className="select"
-                  style={{ width: 190 }}
-                  value={prefStatusFilter}
-                  onChange={(e) => setPrefStatusFilter(e.target.value)}
-                >
-                  <option value="All">All Statuses</option>
-                  <option value="Suggested">Suggested</option>
-                  <option value="Confirmed">Confirmed</option>
-                  <option value="Rejected">Rejected</option>
-                  <option value="Outdated">Outdated</option>
-                </select>
-              </div>
-
-              {preferences.length === 0 ? (
-                <div className="graph-empty">
-                  No user preferences stored for this filter yet. Import a conversation or add a
-                  preference manually.
-                </div>
-              ) : (
-                <div className="pref-grid">
-                  {preferences.map((pref) => (
-                    <div key={pref.id} className="pref-card">
-                      <div className="row-between">
-                        <span className="pill">{pref.category}</span>
-                        <span
-                          className={`pill ${
-                            pref.confirmation_status === "Confirmed"
-                              ? "green-pill"
-                              : pref.confirmation_status === "Rejected"
-                                ? "danger-pill"
-                                : pref.confirmation_status === "Outdated"
-                                  ? "muted-pill"
-                                  : "warn-pill"
-                          }`}
-                        >
-                          {pref.confirmation_status}
-                        </span>
+                <div className="glass-card inspector-panel">
+                  <strong style={{ fontSize: 15 }}>Node Info</strong>
+                  {!selectedGraphNode ? (
+                    <p className="muted" style={{ fontSize: 12.5 }}>
+                      Click any node in the graph to inspect its connections and details.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="row" style={{ gap: 6 }}>
+                        <strong>#{selectedGraphNode.id}</strong>
+                        <span className="pill">{selectedGraphNode.category}</span>
+                        {selectedGraphNode.project_name && (
+                          <span className="pill accent-pill">{selectedGraphNode.project_name}</span>
+                        )}
                       </div>
-
-                      <div style={{ fontSize: 14, fontWeight: 500 }}>{pref.statement}</div>
-
+                      <div style={{ fontSize: 13, lineHeight: 1.5 }}>{selectedGraphNode.content}</div>
                       <div className="muted" style={{ fontSize: 12 }}>
-                        Confidence: {Math.round(pref.confidence * 100)}% · Evidence:{" "}
-                        {pref.evidence_count}x · Source: {pref.source_label || "Imported"}
+                        Related: {selectedGraphEdges.length} connection(s)
                       </div>
-                      <div className="muted" style={{ fontSize: 11.5 }}>
-                        First seen: {pref.first_identified_at} · Last observed:{" "}
-                        {pref.last_observed_at}
-                      </div>
-
-                      {pref.contradiction_note && (
-                        <div
-                          className="pill danger-pill"
-                          style={{ whiteSpace: "normal", lineHeight: 1.35 }}
-                        >
-                          Conflict note: {pref.contradiction_note}
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => void openMemoryDetail(selectedGraphNode.id)}
+                      >
+                        View Details →
+                      </button>
+                      {selectedGraphEdges.length > 0 && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                          <span className="muted" style={{ fontSize: 11.5 }}>Connected nodes:</span>
+                          {selectedGraphEdges.slice(0, 5).map((e) => {
+                            const isOut = e.source === selectedGraphNode.id;
+                            const otherId = isOut ? e.target : e.source;
+                            return (
+                              <button
+                                key={e.id}
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ justifyContent: "flex-start" }}
+                                onClick={() => setSelectedGraphNodeId(otherId)}
+                              >
+                                {isOut ? `${e.relationship_type} →` : `← ${e.relationship_type}`} #{otherId}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
-
-                      <div className="row" style={{ marginTop: "auto", paddingTop: 4 }}>
-                        {pref.confirmation_status !== "Confirmed" && (
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            onClick={() => void handleSetPreferenceStatus(pref.id, "Confirmed")}
-                          >
-                            Confirm
-                          </button>
-                        )}
-                        {pref.confirmation_status !== "Rejected" && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => void handleSetPreferenceStatus(pref.id, "Rejected")}
-                          >
-                            Reject
-                          </button>
-                        )}
-                        {pref.confirmation_status !== "Outdated" && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => void handleSetPreferenceStatus(pref.id, "Outdated")}
-                          >
-                            Outdated
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() =>
-                            setPrefDialogState({ preference: pref, isNew: false })
-                          }
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm danger-btn"
-                          onClick={() => handleDeletePreference(pref.id)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    </>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           )}
 
-          {/* 6. SMART MEMORY SEARCH */}
-          {activeTab === "Smart Memory Search" && (
-            <div className="page-section">
-              <h2 className="heading">Smart memory search</h2>
-              <p className="muted">
-                Search across keywords, topics, projects, categories, connected memories,
-                decisions, outdated entries, and user preferences.
-              </p>
+          {activeTab === "My Preferences" && (
+            <PreferencesPage
+              preferences={preferences}
+              categories={PREFERENCE_CATEGORIES}
+              categoryFilter={prefCategoryFilter}
+              statusFilter={prefStatusFilter}
+              onChangeCategoryFilter={setPrefCategoryFilter}
+              onChangeStatusFilter={setPrefStatusFilter}
+              onAddPreference={() => setPrefDialogState({ preference: null, isNew: true })}
+              onEditPreference={(pref) => setPrefDialogState({ preference: pref, isNew: false })}
+              onDeletePreference={handleDeletePreference}
+              onSetStatus={(id, status) => void handleSetPreferenceStatus(id, status)}
+            />
+          )}
 
-              <div className="row">
-                <input
-                  className="input flex-1"
-                  type="text"
-                  placeholder="e.g. What decisions did I make about ZIKRA? or What are my programming preferences?"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void handleRunSmartSearch();
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={isBusy}
-                  onClick={() => void handleRunSmartSearch()}
-                >
-                  {isBusy ? "Searching..." : "Search"}
-                </button>
+          {activeTab === "Smart Memory Search" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div className="page-header">
+                <div>
+                  <h1 className="page-title">Smart Memory Search</h1>
+                  <p className="muted">
+                    Search across keywords, topics, projects, connected memories, and preferences.
+                  </p>
+                </div>
               </div>
 
-              <div className="row">
-                <select
-                  aria-label="Search project filter"
-                  className="select"
-                  style={{ width: 170 }}
-                  value={searchProjectId ? String(searchProjectId) : ""}
-                  onChange={(e) =>
-                    setSearchProjectId(e.target.value ? Number(e.target.value) : null)
-                  }
-                >
-                  <option value="">All Projects</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={String(p.id)}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Search category filter"
-                  className="select"
-                  style={{ width: 185 }}
-                  value={searchCategory}
-                  onChange={(e) => setSearchCategory(e.target.value)}
-                >
-                  <option value="All">All Categories</option>
-                  {MEMORY_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <label className="checkbox-row">
+              <div className="glass-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div className="row">
                   <input
-                    type="checkbox"
-                    checked={searchIncludePending}
-                    onChange={(e) => setSearchIncludePending(e.target.checked)}
+                    className="input flex-1"
+                    type="text"
+                    placeholder="Search for memories, topics, or concepts..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleRunSmartSearch();
+                    }}
                   />
-                  <span>Include pending</span>
-                </label>
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={searchIncludeOutdated}
-                    onChange={(e) => setSearchIncludeOutdated(e.target.checked)}
-                  />
-                  <span>Include outdated</span>
-                </label>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isBusy}
+                    onClick={() => void handleRunSmartSearch()}
+                  >
+                    {isBusy ? "Searching..." : "Search"}
+                  </button>
+                </div>
+
+                <div className="row">
+                  <select
+                    aria-label="Search project filter"
+                    className="select"
+                    style={{ width: 170 }}
+                    value={searchProjectId ? String(searchProjectId) : ""}
+                    onChange={(e) =>
+                      setSearchProjectId(e.target.value ? Number(e.target.value) : null)
+                    }
+                  >
+                    <option value="">All Projects</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={String(p.id)}>{p.name}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Search category filter"
+                    className="select"
+                    style={{ width: 185 }}
+                    value={searchCategory}
+                    onChange={(e) => setSearchCategory(e.target.value)}
+                  >
+                    <option value="All">All Categories</option>
+                    {MEMORY_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={searchIncludePending}
+                      onChange={(e) => setSearchIncludePending(e.target.checked)}
+                    />
+                    <span>Include pending</span>
+                  </label>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={searchIncludeOutdated}
+                      onChange={(e) => setSearchIncludeOutdated(e.target.checked)}
+                    />
+                    <span>Include outdated</span>
+                  </label>
+                </div>
               </div>
 
               {searchResponse && (
-                <>
-                  <div className="note-box row-between">
-                    <span>{searchResponse.query_summary}</span>
-                    {searchResponse.matched_projects.length > 0 && (
-                      <div className="row" style={{ gap: 6 }}>
-                        <span className="muted" style={{ fontSize: 12 }}>
-                          Matched projects:
-                        </span>
-                        {searchResponse.matched_projects.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => {
-                              setLibProjectId(p.id);
-                              setActiveTab("Memory Library");
-                            }}
-                          >
-                            {p.name}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <strong>Matching Memories ({searchResponse.memories.length})</strong>
-                  <div className="list-widget" style={{ maxHeight: 340 }}>
+                <div className="graph-layout">
+                  <div className="glass-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <strong>Search Results ({searchResponse.memories.length})</strong>
                     {searchResponse.memories.length === 0 ? (
-                      <div className="list-item muted">No matching memories found.</div>
+                      <p className="muted">No matching memories found.</p>
                     ) : (
                       searchResponse.memories.map((res) => (
                         <div
@@ -2057,472 +1662,116 @@ export default function App() {
                           <div className="row-between" style={{ marginBottom: 4 }}>
                             <div className="row" style={{ gap: 6 }}>
                               <span className="pill">{res.category}</span>
-                              <span className="pill muted-pill">{res.memory_type}</span>
                               {res.project_name && (
                                 <span className="pill accent-pill">{res.project_name}</span>
-                              )}
-                              {res.folder_path && (
-                                <span className="pill folder-pill">📁 {res.folder_path}</span>
                               )}
                               {Boolean(res.is_outdated) && (
                                 <span className="pill danger-pill">Outdated</span>
                               )}
                             </div>
                             <span className="muted" style={{ fontSize: 12 }}>
-                              Match score: {Math.round(res.score * 100)}%
+                              {Math.round(res.score * 100)}% match
                             </span>
                           </div>
                           <div>{res.content}</div>
-                          {res.connected_memories && res.connected_memories.length > 0 && (
-                            <div
-                              className="row"
-                              style={{ gap: 5, marginTop: 6 }}
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <span className="muted" style={{ fontSize: 11.5 }}>
-                                Connected:
-                              </span>
-                              {res.connected_memories.slice(0, 4).map((rel) => {
-                                const isOut = rel.source_memory_id === res.id;
-                                const otherId = isOut
-                                  ? rel.target_memory_id
-                                  : rel.source_memory_id;
-                                return (
-                                  <button
-                                    key={rel.id}
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() => void openMemoryDetail(otherId)}
-                                  >
-                                    {rel.relationship_type} #{otherId}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
                         </div>
                       ))
                     )}
                   </div>
 
-                  {searchResponse.preferences.length > 0 && (
-                    <>
-                      <strong>
-                        Matching User Preferences ({searchResponse.preferences.length})
-                      </strong>
-                      <div className="pref-grid">
-                        {searchResponse.preferences.map((pref) => (
-                          <div key={pref.id} className="pref-card">
-                            <div className="row-between">
-                              <span className="pill">{pref.category}</span>
-                              <span className="pill green-pill">
-                                {pref.confirmation_status}
-                              </span>
-                            </div>
-                            <div>{pref.statement}</div>
-                            <div className="muted" style={{ fontSize: 12 }}>
-                              Confidence: {Math.round(pref.confidence * 100)}%
-                            </div>
+                  <div className="glass-card inspector-panel">
+                    <strong style={{ fontSize: 15 }}>Related</strong>
+                    {searchResponse.matched_projects.length > 0 && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <span className="muted" style={{ fontSize: 12 }}>Matched Projects</span>
+                        {searchResponse.matched_projects.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ justifyContent: "space-between" }}
+                            onClick={() => {
+                              setLibProjectId(p.id);
+                              setActiveTab("Memory Library");
+                            }}
+                          >
+                            <span>{p.name}</span>
+                            <span>→</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {searchResponse.preferences.length > 0 && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <span className="muted" style={{ fontSize: 12 }}>Matching Preferences</span>
+                        {searchResponse.preferences.slice(0, 4).map((pref) => (
+                          <div key={pref.id} className="list-item" style={{ cursor: "default", fontSize: 12.5 }}>
+                            {pref.statement}
                           </div>
                         ))}
                       </div>
-                    </>
-                  )}
-                </>
+                    )}
+                    {searchResponse.matched_projects.length === 0 &&
+                      searchResponse.preferences.length === 0 && (
+                        <p className="muted" style={{ fontSize: 12.5 }}>
+                          {searchResponse.query_summary}
+                        </p>
+                      )}
+                  </div>
+                </div>
               )}
             </div>
           )}
 
-          {/* 7. MEMORY HISTORY */}
           {activeTab === "Memory History" && (
-            <div className="page-section">
-              <div className="row-between">
-                <div>
-                  <h2 className="heading">Memory history & sources</h2>
-                  <p className="muted">
-                    Audit trail of memory edits, approvals, superseded versions, and imported
-                    conversation sources.
-                  </p>
-                </div>
-                <button type="button" className="btn btn-sm" onClick={() => void loadHistory()}>
-                  Refresh
-                </button>
-              </div>
-
-              <strong>Recent Memory Versions ({versions.length})</strong>
-              <div className="list-widget" style={{ maxHeight: 260 }}>
-                {versions.length === 0 ? (
-                  <div className="list-item muted">No version history recorded yet.</div>
-                ) : (
-                  versions.map((v) => (
-                    <div
-                      key={v.id}
-                      className="list-item"
-                      onClick={() => void openMemoryDetail(v.memory_id)}
-                    >
-                      <div className="row-between">
-                        <div className="row" style={{ gap: 6 }}>
-                          <span className="pill accent-pill">
-                            Memory #{v.memory_id} · v{v.version_number}
-                          </span>
-                          <span className="pill">{v.category}</span>
-                          <span className="pill muted-pill">{v.status}</span>
-                        </div>
-                        <span className="muted" style={{ fontSize: 12 }}>
-                          {v.changed_at}
-                        </span>
-                      </div>
-                      <div style={{ marginTop: 4 }}>{v.content}</div>
-                      <div className="review-meta">{v.change_summary}</div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <strong>Imported Sources ({sources.length})</strong>
-              <div className="table-wrap" style={{ minHeight: 160 }}>
-                <table className="memory-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 60 }}>ID</th>
-                      <th>Source Name</th>
-                      <th style={{ width: 95 }}>Type</th>
-                      <th style={{ width: 95 }}>Memories</th>
-                      <th style={{ width: 165 }}>Imported At</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sources.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="muted" style={{ textAlign: "center", padding: 20 }}>
-                          No conversation sources imported yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      sources.map((s) => (
-                        <tr key={s.id} style={{ cursor: "default" }}>
-                          <td>#{s.id}</td>
-                          <td>
-                            <div>{s.name}</div>
-                            {s.url && s.url !== s.name && (
-                              <div className="muted" style={{ fontSize: 11.5 }}>
-                                {s.url}
-                              </div>
-                            )}
-                          </td>
-                          <td>{s.source_type}</td>
-                          <td>{s.memory_count ?? 0}</td>
-                          <td>{s.created_at}</td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <HistoryPage
+              versions={versions}
+              sources={sources}
+              isBusy={isBusy}
+              onRefresh={() => void loadHistory()}
+              onOpenMemory={(id) => void openMemoryDetail(id)}
+              onRestoreVersion={(memId, verId) => void handleRestoreVersion(memId, verId)}
+            />
           )}
 
-          {/* 8. SETTINGS */}
           {activeTab === "Settings" && (
-            <div className="page-section">
-              <h2 className="heading">Cloud AI — custom OpenAI-compatible endpoint</h2>
-              <p style={{ margin: 0 }}>
-                Cloud-first extraction using Google Gemini or any OpenAI-compatible HTTPS
-                endpoint supporting POST /chat/completions and Bearer-token authentication.
-              </p>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="cloud-endpoint-input">
-                  API base URL (HTTPS)
-                </label>
-                <input
-                  id="cloud-endpoint-input"
-                  className="input"
-                  type="url"
-                  placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
-                  value={cloudEndpoint}
-                  onChange={(e) => setCloudEndpoint(e.target.value)}
-                />
-              </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="cloud-model-input">
-                  Model name
-                </label>
-                <input
-                  id="cloud-model-input"
-                  className="input"
-                  type="text"
-                  placeholder="gemini-3.1-flash-lite"
-                  value={cloudModel}
-                  onChange={(e) => setCloudModel(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ width: "100%" }}
-                  onClick={handleFillGeminiPreset}
-                >
-                  Fill Gemini API settings
-                </button>
-              </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="cloud-key-input">
-                  API key (stored in server session memory)
-                </label>
-                <input
-                  id="cloud-key-input"
-                  className="input"
-                  type="password"
-                  placeholder={
-                    hasCloudKey
-                      ? "API key ready on server (enter new key to override)"
-                      : "Enter API key"
-                  }
-                  value={cloudApiKey}
-                  onChange={(e) => setCloudApiKey(e.target.value)}
-                />
-              </div>
-
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleSaveCloudConfig}
-                >
-                  Save cloud settings
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={isBusy}
-                  onClick={handleTestCloudConfig}
-                >
-                  Test cloud connection
-                </button>
-                <button type="button" className="btn" onClick={handleRemoveCloudKey}>
-                  Remove cloud key
-                </button>
-              </div>
-
-              <p className="cloud-note-box">
-                Cloud privacy: selecting Cloud AI transmits the imported conversation to the
-                configured provider after explicit confirmation. No local GPU or heavy hardware
-                is required.
-              </p>
-
-              <div className="divider-space" />
-              <h2 className="heading">Local AI settings (Ollama — Optional)</h2>
-              <p style={{ margin: 0 }}>
-                Optional local model execution via Ollama. No cloud API key is required when
-                using local mode.
-              </p>
-
-              <div className="grid-2">
-                <div className="field-group">
-                  <label className="field-label" htmlFor="ollama-url-input">
-                    Ollama service address
-                  </label>
-                  <input
-                    id="ollama-url-input"
-                    className="input"
-                    type="text"
-                    value={ollamaUrl}
-                    onChange={(e) => setOllamaUrl(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="ollama-model-input">
-                    Model name
-                  </label>
-                  <input
-                    id="ollama-model-input"
-                    className="input"
-                    type="text"
-                    value={ollamaModel}
-                    onChange={(e) => setOllamaModel(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleSaveLocalSettings}
-                >
-                  Save local settings
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={isBusy}
-                  onClick={handleTestLocalAi}
-                >
-                  Test local AI
-                </button>
-              </div>
-
-              <div className="divider-space" />
-              <h2 className="heading">Projects Management</h2>
-              <p className="muted">
-                Create or manage projects used for automatic folder grouping, relationship
-                linking, and graph filtering.
-              </p>
-
-              <div className="row">
-                <input
-                  className="input"
-                  style={{ width: 200 }}
-                  placeholder="Project name (e.g. ZIKRA)"
-                  value={newProjectName}
-                  onChange={(e) => setNewProjectName(e.target.value)}
-                />
-                <input
-                  className="input flex-1"
-                  placeholder="Optional description"
-                  value={newProjectDesc}
-                  onChange={(e) => setNewProjectDesc(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void handleCreateProject()}
-                >
-                  Create Project
-                </button>
-              </div>
-
-              <div className="list-widget" style={{ minHeight: 80, maxHeight: 240 }}>
-                {projects.length === 0 ? (
-                  <div className="list-item muted">
-                    No projects yet. Projects are also auto-created when extracted from
-                    conversations.
-                  </div>
-                ) : (
-                  projects.map((p) => (
-                    <div
-                      key={p.id}
-                      className="list-item row-between"
-                      style={{ cursor: "default" }}
-                    >
-                      {editingProject?.id === p.id ? (
-                        <div className="row flex-1" style={{ gap: 8 }}>
-                          <input
-                            className="input"
-                            style={{ width: 170 }}
-                            value={editingProject.name}
-                            onChange={(e) =>
-                              setEditingProject({ ...editingProject, name: e.target.value })
-                            }
-                          />
-                          <input
-                            className="input flex-1"
-                            value={editingProject.description}
-                            onChange={(e) =>
-                              setEditingProject({
-                                ...editingProject,
-                                description: e.target.value,
-                              })
-                            }
-                          />
-                          <select
-                            className="select"
-                            style={{ width: 110 }}
-                            value={editingProject.status}
-                            onChange={(e) =>
-                              setEditingProject({ ...editingProject, status: e.target.value })
-                            }
-                          >
-                            <option value="Active">Active</option>
-                            <option value="Archived">Archived</option>
-                          </select>
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            onClick={() => void handleUpdateProject(editingProject)}
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => setEditingProject(null)}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <div>
-                            <strong>{p.name}</strong>{" "}
-                            <span className="pill muted-pill">{p.status}</span>{" "}
-                            <span className="muted" style={{ fontSize: 12 }}>
-                              · {p.memory_count ?? 0} memories
-                            </span>
-                            {p.description && (
-                              <div className="muted" style={{ fontSize: 12 }}>
-                                {p.description}
-                              </div>
-                            )}
-                          </div>
-                          <div className="row" style={{ gap: 6 }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => setEditingProject(p)}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm danger-btn"
-                              onClick={() => handleDeleteProject(p)}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            <SettingsPage
+              cloudEndpoint={cloudEndpoint}
+              cloudModel={cloudModel}
+              cloudApiKey={cloudApiKey}
+              hasCloudKey={hasCloudKey}
+              ollamaUrl={ollamaUrl}
+              ollamaModel={ollamaModel}
+              projects={projects}
+              newProjectName={newProjectName}
+              newProjectDesc={newProjectDesc}
+              editingProject={editingProject}
+              uiPrefs={uiPrefs}
+              isBusy={isBusy}
+              onChangeCloudEndpoint={setCloudEndpoint}
+              onChangeCloudModel={setCloudModel}
+              onChangeCloudApiKey={setCloudApiKey}
+              onFillGeminiPreset={handleFillGeminiPreset}
+              onSaveCloudConfig={() => void handleSaveCloudConfig()}
+              onTestCloudConfig={() => void handleTestCloudConfig()}
+              onRemoveCloudKey={() => void handleRemoveCloudKey()}
+              onChangeOllamaUrl={setOllamaUrl}
+              onChangeOllamaModel={setOllamaModel}
+              onSaveLocalSettings={handleSaveLocalSettings}
+              onTestLocalAi={() => void handleTestLocalAi()}
+              onChangeNewProjectName={setNewProjectName}
+              onChangeNewProjectDesc={setNewProjectDesc}
+              onCreateProject={() => void handleCreateProject()}
+              onSetEditingProject={setEditingProject}
+              onUpdateProject={(p) => void handleUpdateProject(p)}
+              onDeleteProject={handleDeleteProject}
+              onChangeUiPrefs={updateUiPrefs}
+            />
           )}
 
-          {/* 9. ABOUT */}
-          {activeTab === "About" && (
-            <div className="page-section">
-              <h2 className="heading">About ZIKRA</h2>
-              <p style={{ margin: 0 }}>
-                ZIKRA is an organized, relational, cloud-AI-first memory management application.
-                It imports conversations from files or supported public shared links, extracts
-                structured knowledge and recurring user preferences, organizes entries into
-                dynamic folders, connects related ideas, tracks version history, and stores
-                everything persistently in a local SQLite database.
-              </p>
-              <p style={{ margin: 0, fontWeight: 600 }}>Core Capabilities</p>
-              <p className="step-card">
-                Dynamic folder & subfolder organization with many-to-many folder assignments without duplicating records.
-              </p>
-              <p className="step-card">
-                Typed memory relationships (BELONGS_TO, RELATED_TO, DEPENDS_ON, SUPPORTS, REPLACES, CONTRADICTS, DERIVED_FROM) with conflict and outdated detection.
-              </p>
-              <p className="step-card">
-                Interactive Memory Connections graph, Preference Profile with evidence tracking, Smart Memory Search, and Version History.
-              </p>
-              <p style={{ margin: 0 }}>
-                Technology: React · TypeScript · Express · SQLite (data/zikra.db) · Gemini Cloud AI · Ollama (optional)
-              </p>
-            </div>
-          )}
-        </section>
-      </main>
+          {activeTab === "About" && <AboutPage />}
+        </main>
+      </div>
 
       <ReviewDialog
         analysis={reviewState?.analysis ?? null}

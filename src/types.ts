@@ -10,6 +10,17 @@ export type MemoryCategory =
   | "Personal"
   | "General";
 
+// ---------- Memory Delivery System types ----------
+
+export type ExportFormat = "md" | "txt" | "json";
+
+export interface DeliveryResult {
+  format: ExportFormat;
+  topic: string;
+  memoryCount: number;
+  content: string;
+}
+
 export type MemoryType =
   | "fact"
   | "preference"
@@ -274,4 +285,22 @@ export interface LocalAiSettings {
 export interface CloudAiSettings {
   endpoint: string;
   model: string;
+}
+
+export interface DashboardTelemetry {
+  series: Array<{ date: string; label: string; count: number }>;
+  recentActivity: Array<{
+    id: string;
+    kind: "memory" | "version" | "source" | "relationship";
+    title: string;
+    timestamp: string;
+    memory_id?: number;
+  }>;
+  recentMemories: MemoryRecord[];
+}
+
+export interface UiPreferences {
+  displayName: string;
+  themeVariant: "obsidian" | "midnight";
+  useBothLocalAndCloud: boolean;
 }

@@ -394,6 +394,101 @@ class ZikraSqliteDatabase {
     };
   }
 
+  getDashboardTelemetry(days = 7): {
+    series: Array<{ date: string; label: string; count: number }>;
+    recentActivity: Array<{
+      id: string;
+      kind: "memory" | "version" | "source" | "relationship";
+      title: string;
+      timestamp: string;
+      memory_id?: number;
+    }>;
+    recentMemories: MemoryRecord[];
+  } {
+    const safeDays = Math.max(7, Math.min(30, days));
+    const dayCounts = new Map<string, number>();
+    const rows = this.db
+      .prepare(
+        `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS c
+         FROM memories
+         WHERE date(created_at) >= date('now', ?)
+         GROUP BY day`
+      )
+      .all(`-${safeDays - 1} days`) as Array<{ day: string; c: number }>;
+
+    for (const r of rows) {
+      if (r.day) dayCounts.set(r.day, r.c);
+    }
+
+    const series: Array<{ date: string; label: string; count: number }> = [];
+    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const now = new Date();
+    for (let i = safeDays - 1; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(now.getDate() - i);
+      const iso = d.toISOString().slice(0, 10);
+      const label =
+        safeDays <= 7
+          ? dayNames[d.getDay()]
+          : `${d.getMonth() + 1}/${d.getDate()}`;
+      series.push({
+        date: iso,
+        label,
+        count: dayCounts.get(iso) ?? 0,
+      });
+    }
+
+    const recentVersions = this.db
+      .prepare(
+        `SELECT v.id, v.memory_id, v.change_summary, v.changed_at
+         FROM memory_versions v
+         ORDER BY v.id DESC LIMIT 6`
+      )
+      .all() as Array<{ id: number; memory_id: number; change_summary: string; changed_at: string }>;
+
+    const recentSources = this.db
+      .prepare(
+        `SELECT id, name, created_at FROM sources ORDER BY id DESC LIMIT 4`
+      )
+      .all() as Array<{ id: number; name: string; created_at: string }>;
+
+    const recentRels = this.db
+      .prepare(
+        `SELECT id, source_memory_id, relationship_type, created_at
+         FROM memory_relationships ORDER BY id DESC LIMIT 4`
+      )
+      .all() as Array<{ id: number; source_memory_id: number; relationship_type: string; created_at: string }>;
+
+    const recentActivity = [
+      ...recentVersions.map((v) => ({
+        id: `v-${v.id}`,
+        kind: "version" as const,
+        title: v.change_summary || `Memory #${v.memory_id} updated`,
+        timestamp: v.changed_at,
+        memory_id: v.memory_id,
+      })),
+      ...recentSources.map((s) => ({
+        id: `s-${s.id}`,
+        kind: "source" as const,
+        title: `Imported: ${s.name}`,
+        timestamp: s.created_at,
+      })),
+      ...recentRels.map((r) => ({
+        id: `r-${r.id}`,
+        kind: "relationship" as const,
+        title: `Linked #${r.source_memory_id} (${r.relationship_type})`,
+        timestamp: r.created_at,
+        memory_id: r.source_memory_id,
+      })),
+    ]
+      .sort((a, b) => (b.timestamp || "").localeCompare(a.timestamp || ""))
+      .slice(0, 6);
+
+    const recentMemories = this.queryMemories({ limit: 5, offset: 0 }).memories;
+
+    return { series, recentActivity, recentMemories };
+  }
+
   // ---------- Sources ----------
   createOrGetSource(name: string, sourceType: string, url = ""): SourceRecord {
     const cleanName = (name || "Manual input").trim();
@@ -1450,6 +1545,21 @@ class ZikraSqliteDatabase {
         )
         .all(limit)
     );
+  }
+
+  restoreMemoryVersion(memoryId: number, versionId: number): MemoryRecord | null {
+    const version = this.db
+      .prepare("SELECT * FROM memory_versions WHERE id = ? AND memory_id = ?")
+      .get(versionId, memoryId) as MemoryVersionRecord | undefined;
+    if (!version) return null;
+
+    return this.updateMemory(memoryId, {
+      content: version.content,
+      category: version.category,
+      memory_type: version.memory_type,
+      status: version.status === "Approved" ? "Approved" : "Pending",
+      change_summary: `Restored from v${version.version_number}`,
+    });
   }
 
   // ---------- Context Retrieval for AI Pipeline (Bounded) ----------

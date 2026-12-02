@@ -1,4 +1,6 @@
 import type {
+  DeliveryResult,
+  ExportFormat,
   ExtractionAnalysisResult,
   FolderRecord,
   GraphPayload,
@@ -9,6 +11,7 @@ import type {
   MemoryStatus,
   MemoryVersionRecord,
   OverviewStats,
+  DashboardTelemetry,
   PreferenceCandidate,
   PreferenceConfirmationStatus,
   PreferenceRecord,
@@ -17,6 +20,8 @@ import type {
   SmartSearchResponse,
   SourceRecord,
 } from "../types";
+
+export type { ExportFormat, DeliveryResult };
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -57,6 +62,49 @@ export function deleteJson<T>(url: string): Promise<T> {
 
 export const api = {
   getOverview: () => requestJson<OverviewStats>("/api/overview"),
+  getOverviewTelemetry: (days = 7) =>
+    requestJson<DashboardTelemetry>(`/api/overview/telemetry?days=${days}`),
+  restoreMemoryVersion: (memoryId: number, versionId: number) =>
+    postJson<{ memory: MemoryRecord }>(`/api/memories/${memoryId}/restore-version`, {
+      versionId,
+    }),
+
+  // ---------- Memory Delivery ----------
+  deliverMemories: (params: {
+    topic?: string;
+    format?: ExportFormat;
+    projectId?: number | null;
+    folderId?: number | null;
+    category?: string;
+    limit?: number;
+    includeRelationships?: boolean;
+  }) =>
+    postJson<DeliveryResult>("/api/memories/deliver", params),
+
+  /**
+   * Build a GET download URL for use as an <a href> or window.open().
+   * The server will add Content-Disposition: attachment.
+   */
+  buildDeliveryDownloadUrl: (params: {
+    topic?: string;
+    format?: ExportFormat;
+    projectId?: number | null;
+    folderId?: number | null;
+    category?: string;
+    limit?: number;
+    includeRelationships?: boolean;
+  }): string => {
+    const sp = new URLSearchParams();
+    sp.set("download", "true");
+    if (params.format) sp.set("format", params.format);
+    if (params.topic?.trim()) sp.set("topic", params.topic.trim());
+    if (params.projectId) sp.set("projectId", String(params.projectId));
+    if (params.folderId) sp.set("folderId", String(params.folderId));
+    if (params.category) sp.set("category", params.category);
+    if (params.limit) sp.set("limit", String(params.limit));
+    if (params.includeRelationships === false) sp.set("includeRelationships", "false");
+    return `/api/memories/deliver?${sp.toString()}`;
+  },
 
   migrateLocalMemories: (memories: unknown[]) =>
     postJson<{ migrated: number }>("/api/memories/migrate-local", { memories }),

@@ -1,7 +1,8 @@
-import type { CloudAiSettings, LocalAiSettings } from "../types";
+import type { CloudAiSettings, LocalAiSettings, UiPreferences } from "../types";
 
 const LOCAL_AI_KEY = "zikra_local_ai_settings_v1";
 const CLOUD_AI_KEY = "zikra_cloud_ai_settings_v1";
+const UI_PREFS_KEY = "zikra_ui_preferences_v1";
 
 export const DEFAULT_LOCAL_SETTINGS: LocalAiSettings = {
   ollamaUrl: "http://localhost:11434",
@@ -55,4 +56,32 @@ export function saveCloudSettings(endpoint: string, model: string): void {
     model: model.trim(),
   };
   window.localStorage.setItem(CLOUD_AI_KEY, JSON.stringify(payload));
+}
+
+export const DEFAULT_UI_PREFERENCES: UiPreferences = {
+  displayName: "Jishnu",
+  themeVariant: "obsidian",
+  useBothLocalAndCloud: true,
+};
+
+export function loadUiPreferences(): UiPreferences {
+  try {
+    const raw = window.localStorage.getItem(UI_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_UI_PREFERENCES };
+    const parsed = JSON.parse(raw) as Partial<UiPreferences>;
+    return {
+      displayName: String(parsed.displayName || DEFAULT_UI_PREFERENCES.displayName).trim() || "Jishnu",
+      themeVariant: parsed.themeVariant === "midnight" ? "midnight" : "obsidian",
+      useBothLocalAndCloud:
+        typeof parsed.useBothLocalAndCloud === "boolean"
+          ? parsed.useBothLocalAndCloud
+          : DEFAULT_UI_PREFERENCES.useBothLocalAndCloud,
+    };
+  } catch {
+    return { ...DEFAULT_UI_PREFERENCES };
+  }
+}
+
+export function saveUiPreferences(prefs: UiPreferences): void {
+  window.localStorage.setItem(UI_PREFS_KEY, JSON.stringify(prefs));
 }

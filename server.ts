@@ -13,6 +13,7 @@ import {
 } from "./server/cloudEngine.ts";
 import { zikraDb, VALID_RELATIONSHIP_TYPES } from "./server/db.ts";
 import { analyzeImportPipeline, commitImportPipeline } from "./server/pipeline.ts";
+import { createDeliveryRouter } from "./server/memoryDelivery.ts";
 import type {
   MemoryStatus,
   PreferenceConfirmationStatus,
@@ -48,6 +49,9 @@ function parsePositiveIntArray(val: unknown): number[] | undefined {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: "4mb" }));
+
+  // ---------- Memory Delivery System ----------
+  app.use(createDeliveryRouter());
 
   // ---------- Existing Link & AI Proxy Routes (Preserved) ----------
   app.post("/api/import-link", async (req, res) => {
@@ -228,6 +232,11 @@ async function startServer() {
     res.json(zikraDb.getOverviewStats());
   });
 
+  app.get("/api/overview/telemetry", (req, res) => {
+    const days = parsePositiveInt(req.query.days) ?? 7;
+    res.json(zikraDb.getDashboardTelemetry(days));
+  });
+
   app.post("/api/memories/migrate-local", (req, res) => {
     try {
       const rows = Array.isArray(req.body?.memories) ? req.body.memories : [];
@@ -401,6 +410,21 @@ async function startServer() {
     }
     zikraDb.deleteMemory(id);
     res.json({ ok: true });
+  });
+
+  app.post("/api/memories/:id/restore-version", (req, res) => {
+    const id = parsePositiveInt(req.params.id);
+    const versionId = parsePositiveInt(req.body?.versionId);
+    if (!id || !versionId) {
+      res.status(400).json({ error: "Valid memory ID and version ID are required." });
+      return;
+    }
+    const restored = zikraDb.restoreMemoryVersion(id, versionId);
+    if (!restored) {
+      res.status(404).json({ error: "Memory or version not found." });
+      return;
+    }
+    res.json({ memory: restored });
   });
 
   app.post("/api/memories/:id/auto-relate", async (req, res) => {
